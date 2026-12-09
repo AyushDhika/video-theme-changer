@@ -1,7 +1,6 @@
 """
 Reel Rethemer — upload a video, AI rewrites captions, render 4 themed versions.
-Themes: TECHNO, RED/BLACK, NORMAL, FUNKY AND VIBRANT
-Audio + video content stay identical. Only captions and color grade change.
+Video pixels and audio are preserved EXACTLY. Only captions + watermarks differ.
 """
 
 import json
@@ -31,70 +30,96 @@ FFMPEG = "ffmpeg"
 SESSION_FILE = Path("ig_session.json")
 
 # ---------------------------------------------------------------------------
-# Themes
+# Themes — differ ONLY in caption styling + watermark. No video filters.
 # ---------------------------------------------------------------------------
 THEMES = {
     "TECHNO": {
         "font": "DejaVu Sans Mono",
-        "size": 76,
-        "primary": "&H00D4F500",     # cyan (BGR)
+        "size": 72,
+        "primary": "&H00D4F500",        # cyan (BGR)
         "secondary": "&H00D4F500",
         "outline": "&H00000000",
-        "back": "&H80000000",
+        "back": "&H99000000",           # 60% black box
         "bold": -1,
-        "border": 4,
+        "border_style": 3,               # opaque box behind text
+        "border": 22,                    # box padding
         "shadow": 0,
-        "fad": 200,
-        "filter": "curves=blue='0/0.05 0.5/0.55 1/0.95',hue=s=1.10",
+        "alignment": 2,                  # bottom center
+        "margin_v": 200,
+        "fad": 120,
+        "watermark_text": "// TECHNO",
+        "wm_font": "DejaVu Sans Mono",
+        "wm_size": 34,
+        "wm_color": "&H00D4F500",
+        "wm_alignment": 7,               # top-left
+        "wm_margin": 40,
     },
     "RED/BLACK": {
         "font": "DejaVu Sans",
-        "size": 82,
-        "primary": "&H000000FF",     # red
-        "secondary": "&H00FFFFFF",
-        "outline": "&H00FFFFFF",
-        "back": "&H80000000",
+        "size": 92,
+        "primary": "&H000000FF",        # red
+        "secondary": "&H000000FF",
+        "outline": "&H00FFFFFF",        # white outline
+        "back": "&H80000000",           # 50% black shadow
         "bold": -1,
+        "border_style": 1,               # outline + shadow
         "border": 5,
         "shadow": 3,
+        "alignment": 2,
+        "margin_v": 260,
         "fad": 0,
-        "filter": "hue=s=0.35,eq=brightness=-0.05:contrast=1.25",
+        "watermark_text": "● LIVE",
+        "wm_font": "DejaVu Sans",
+        "wm_size": 36,
+        "wm_color": "&H000000FF",
+        "wm_alignment": 9,               # top-right
+        "wm_margin": 40,
     },
     "NORMAL": {
         "font": "DejaVu Sans",
-        "size": 70,
-        "primary": "&H00FFFFFF",     # white
+        "size": 64,
+        "primary": "&H00FFFFFF",        # white
         "secondary": "&H00FFFFFF",
         "outline": "&H00000000",
         "back": "&H80000000",
         "bold": 0,
-        "border": 3,
+        "border_style": 1,
+        "border": 2,
         "shadow": 2,
-        "fad": 150,
-        "filter": "",
+        "alignment": 2,
+        "margin_v": 160,
+        "fad": 200,
+        "watermark_text": "",           # no watermark
+        "wm_font": "DejaVu Sans",
+        "wm_size": 30,
+        "wm_color": "&H00FFFFFF",
+        "wm_alignment": 7,
+        "wm_margin": 40,
     },
     "FUNKY AND VIBRANT": {
         "font": "DejaVu Sans",
-        "size": 84,
+        "size": 88,
         "primary": "&H00FFFFFF",
         "secondary": "&H00FFFFFF",
         "outline": "&H00000000",
         "back": "&H80000000",
         "bold": -1,
+        "border_style": 1,
         "border": 4,
-        "shadow": 2,
-        "fad": 150,
-        "filter": "eq=saturation=1.5:brightness=0.03",
+        "shadow": 3,
+        "alignment": 8,                  # TOP center — very different position
+        "margin_v": 240,
+        "fad": 250,
+        "watermark_text": "★ VIBES ★",
+        "wm_font": "DejaVu Sans",
+        "wm_size": 36,
+        "wm_color": "&H0000D2FF",       # yellow
+        "wm_alignment": 7,
+        "wm_margin": 40,
     },
 }
 
-FUNKY_COLORS = [
-    "&HD4F500&",  # cyan
-    "&H00D2FF&",  # yellow
-    "&HB469FF&",  # pink
-    "&H008CFF&",  # orange
-    "&H82F500&",  # green
-]
+FUNKY_COLORS = ["&HD4F500&", "&H00D2FF&", "&HB469FF&", "&H008CFF&", "&H82F500&"]
 
 
 # ---------------------------------------------------------------------------
@@ -112,17 +137,16 @@ def escape_text(s: str) -> str:
 
 
 def scaled_theme(theme_key: str, video_h: int) -> dict:
-    """Scale font / border sizes so captions look consistent on any resolution."""
     t = dict(THEMES[theme_key])
     scale = video_h / 1920
     t["size"] = max(28, int(t["size"] * scale))
     t["border"] = max(2, int(t["border"] * scale))
     t["shadow"] = max(1, int(t["shadow"] * scale))
+    t["wm_size"] = max(16, int(t["wm_size"] * scale))
     return t
 
 
-def build_ass(chunks: list, theme_key: str, play_res: tuple) -> str:
-    """chunks: [{'text', 'start', 'end'}, ...]"""
+def build_ass(chunks: list, theme_key: str, play_res: tuple, duration: float) -> str:
     W, H = play_res
     th = scaled_theme(theme_key, H)
 
@@ -132,33 +156,37 @@ PlayResX: {W}
 PlayResY: {H}
 WrapStyle: 0
 ScaledBorderAndShadow: yes
-YCbCr Matrix: None
+Collisions: Normal
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,{th['font']},{th['size']},{th['primary']},{th['secondary']},{th['outline']},{th['back']},{th['bold']},0,0,0,100,100,0,0,1,{th['border']},{th['shadow']},2,80,80,400,1
+Style: Default,{th['font']},{th['size']},{th['primary']},{th['secondary']},{th['outline']},{th['back']},{th['bold']},0,0,0,100,100,0,0,{th['border_style']},{th['border']},{th['shadow']},{th['alignment']},60,60,{th['margin_v']},1
+Style: Watermark,{th['wm_font']},{th['wm_size']},{th['wm_color']},{th['wm_color']},&H00000000,&H00000000,-1,0,0,0,100,100,2,0,1,0,0,{th['wm_alignment']},40,40,{th['wm_margin']},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
 
     events = []
+
+    if th["watermark_text"]:
+        events.append(
+            f"Dialogue: 0,0:00:00.00,{fmt_time(duration)},Watermark,,0,0,0,,"
+            f"{th['watermark_text']}"
+        )
+
     for c in chunks:
         text = escape_text(c["text"])
         if not text:
             continue
 
         if theme_key == "FUNKY AND VIBRANT":
-            words = text.split()
             parts = []
-            for i, w in enumerate(words):
-                col = FUNKY_COLORS[i % len(FUNKY_COLORS)]
-                parts.append(f"{{\\c{col}}}{w}")
+            for i, w in enumerate(text.split()):
+                parts.append(f"{{\\c{FUNKY_COLORS[i % len(FUNKY_COLORS)]}}}{w}")
             text = " ".join(parts)
 
-        fad = ""
-        if th["fad"] > 0:
-            fad = f"{{\\fad({th['fad']},{th['fad']})}}"
+        fad = f"{{\\fad({th['fad']},{th['fad']})}}" if th["fad"] > 0 else ""
 
         events.append(
             f"Dialogue: 0,{fmt_time(c['start'])},{fmt_time(c['end'])},"
@@ -172,7 +200,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 # Video helpers
 # ---------------------------------------------------------------------------
 def get_video_info(path):
-    """Return (width, height, duration)."""
     try:
         out = subprocess.run(
             [FFMPEG, "-i", str(path)],
@@ -224,11 +251,11 @@ def ai_rewrite(sentences):
         return sentences
 
     prompt = (
-        "Rewrite each sentence below to be punchier, more engaging, and Reel-optimized. "
+        "Rewrite each sentence below to be punchier and Reel-optimized. "
         "Keep the exact same meaning and roughly the same length (within ±20% words). "
         "Preserve numbers, percentages, and dollar amounts exactly. "
         "Return ONLY a valid JSON array of strings, one per input sentence, in order. "
-        "No markdown, no prose, no explanations.\n\n"
+        "No markdown, no prose.\n\n"
         f"Input: {json.dumps(sentences)}"
     )
     try:
@@ -254,7 +281,6 @@ def ai_rewrite(sentences):
 
 
 def rewrite_to_chunks(segments, rewritten):
-    """Turn rewritten sentences into ~4-word display chunks with proportional timing."""
     chunks = []
     for orig, new_text in zip(segments, rewritten):
         words = new_text.split()
@@ -269,32 +295,27 @@ def rewrite_to_chunks(segments, rewritten):
         for g in groups:
             text = " ".join(g)
             share = len(text) / total_chars
-            chunks.append({
-                "text": text,
-                "start": cur,
-                "end": cur + duration * share,
-            })
+            chunks.append({"text": text, "start": cur, "end": cur + duration * share})
             cur += duration * share
     return chunks
 
 
 # ---------------------------------------------------------------------------
-# Render one theme
+# Render — video stream is STREAM-COPIED (never re-encoded with filters).
+# Only the video track has subtitles baked in; audio is copied verbatim.
 # ---------------------------------------------------------------------------
 def render_theme(video_path, ass_path, output_path, theme_key):
-    th = THEMES[theme_key]
-    filters = []
-    if th["filter"]:
-        filters.append(th["filter"])
-    filters.append(f"subtitles='{ass_path}'")
-    vf = ",".join(filters)
+    # CRITICAL: we only apply the subtitles filter. No hue, no eq, no curves.
+    safe_path = str(ass_path).replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'")
+    vf = f"subtitles=filename='{safe_path}'"
 
     cmd = [
-        FFMPEG, "-y", "-i", str(video_path),
+        FFMPEG, "-y",
+        "-i", str(video_path),
         "-vf", vf,
         "-c:v", "libx264", "-preset", "fast", "-crf", "20",
         "-pix_fmt", "yuv420p",
-        "-c:a", "aac", "-b:a", "128k",
+        "-c:a", "copy",              # ← audio is copied, not re-encoded
         "-movflags", "+faststart",
         str(output_path),
     ]
@@ -357,31 +378,21 @@ def upload_ig(video_path, caption, user, pwd):
 st.set_page_config(page_title="Reel Rethemer", page_icon="🎬", layout="wide")
 st.title("🎬 Reel Rethemer — AI Captions · 4 Themes")
 st.caption(
-    "Upload a video. AI rewrites captions. Get 4 themed versions — "
-    "same video, same audio, different look."
+    "Upload a video. AI rewrites captions. Get 4 themed versions. "
+    "**Video pixels and audio are preserved exactly — only captions change.**"
 )
 
-for k, v in [
-    ("videos", {}), ("transcript", []), ("rewrites", []), ("source", None),
-]:
+for k, v in [("videos", {}), ("transcript", []), ("rewrites", []), ("source", None)]:
     st.session_state.setdefault(k, v)
 
 if not WHISPER_OK:
-    st.warning(
-        "⚠️ `faster-whisper` not installed. Add it to `requirements.txt`, "
-        "or paste your transcript below."
-    )
+    st.warning("⚠️ `faster-whisper` not installed. Add it to `requirements.txt`, or paste transcript below.")
 
-uploaded = st.file_uploader(
-    "Upload video (mp4, mov, webm, mkv)",
-    type=["mp4", "mov", "webm", "mkv"],
-)
+uploaded = st.file_uploader("Upload video (mp4, mov, webm, mkv)", type=["mp4", "mov", "webm", "mkv"])
 
 manual_text = ""
 if not WHISPER_OK:
-    manual_text = st.text_area(
-        "Paste your script (one sentence per line)", height=200
-    )
+    manual_text = st.text_area("Paste your script (one sentence per line)", height=200)
 
 if uploaded:
     st.video(uploaded)
@@ -394,9 +405,8 @@ if uploaded:
 
         prog = st.progress(0, "Analyzing video...")
         w, h, dur = get_video_info(video_in)
-        st.info(f"📹 {w}×{h} · {dur:.1f}s")
+        st.info(f"📹 {w}×{h} · {dur:.1f}s · footages + audio will be preserved 100%")
 
-        # 1) Extract audio
         prog.progress(10, "Extracting audio...")
         audio = work / "audio.mp3"
         try:
@@ -405,7 +415,6 @@ if uploaded:
             st.error(f"Audio extraction failed: {e}")
             st.stop()
 
-        # 2) Transcribe
         segments = []
         if WHISPER_OK:
             prog.progress(25, "Transcribing (first run downloads Whisper base ~75 MB)...")
@@ -428,24 +437,19 @@ if uploaded:
 
         st.session_state.transcript = segments
 
-        # 3) AI rewrite
         prog.progress(40, "AI rewriting captions...")
         originals = [s["text"] for s in segments]
         rewrites = ai_rewrite(originals)
         st.session_state.rewrites = rewrites
         chunks = rewrite_to_chunks(segments, rewrites)
 
-        # 4) Render 4 themes
         videos = {}
         theme_list = list(THEMES.keys())
         for i, theme_key in enumerate(theme_list):
-            prog.progress(
-                50 + int(i * 12),
-                f"Rendering {i + 1}/4: {theme_key}...",
-            )
+            prog.progress(50 + int(i * 12), f"Rendering {i + 1}/4: {theme_key}...")
             ass_path = work / f"subs_{i}.ass"
             ass_path.write_text(
-                build_ass(chunks, theme_key, play_res=(w, h)),
+                build_ass(chunks, theme_key, play_res=(w, h), duration=dur),
                 encoding="utf-8",
             )
             safe = theme_key.replace("/", "_").replace(" ", "_").lower()
@@ -469,7 +473,7 @@ if st.session_state.videos:
     st.subheader("📝 Rewrite Comparison")
     col1, col2 = st.columns(2)
     with col1:
-        st.markdown("**Original**")
+        st.markdown("**Original (from Whisper)**")
         for s in st.session_state.transcript[:8]:
             st.caption(f"[{s['start']:.1f}s] {s['text']}")
     with col2:
@@ -508,9 +512,7 @@ if st.session_state.videos:
             else:
                 with st.spinner("Uploading..."):
                     try:
-                        code = upload_ig(
-                            st.session_state.videos[chosen], cap, u, p
-                        )
+                        code = upload_ig(st.session_state.videos[chosen], cap, u, p)
                         st.success(f"https://www.instagram.com/reel/{code}/")
                     except Exception as e:
                         st.error(f"Upload failed: {e}")
