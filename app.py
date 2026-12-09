@@ -47,7 +47,6 @@ GOLD      = (255, 200, 87)
 CYAN      = (0, 245, 212)
 ORANGE    = (255, 130, 60)
 
-# NSE / BSE live-looking tickers with realistic prices
 INDIAN_SYMBOLS = [
     ("NIFTY 50",   24750.85,  1.24),
     ("SENSEX",     81432.10,  0.98),
@@ -59,11 +58,9 @@ INDIAN_SYMBOLS = [
     ("MIDCAP 100", 57830.40,  2.15),
 ]
 
-# Sectors for heatmap
 SECTORS = ["IT", "BANK", "FMCG", "AUTO", "PHARMA", "METAL",
            "ENERGY", "FINSERV", "PSU", "REALTY", "INFRA", "MIDCAP"]
 
-# Content-aware keyword roots (matched against spoken words)
 BULLISH_ROOTS = ["up", "rise", "gain", "bull", "high", "profit", "buy",
                  "surge", "rally", "moon", "grow", "rich", "compound",
                  "wealth", "invest", "win", "record", "soar", "boom"]
@@ -132,7 +129,6 @@ def build_chunks(words, size=3):
 
 
 def classify_word(text):
-    """Return 'bull', 'bear', 'number', 'stock', or 'neutral'."""
     w = text.lower().strip(".,!?%₹$#:;()[]{}\"'")
     for r in BULLISH_ROOTS:
         if r in w:
@@ -148,7 +144,6 @@ def classify_word(text):
 
 
 def get_instant_sentiment(t, chunks):
-    """-1..+1 sentiment from currently spoken word with 0.5s decay."""
     for c in chunks:
         if c["start"] <= t <= c["end"]:
             for w in c["words"]:
@@ -165,12 +160,10 @@ def get_instant_sentiment(t, chunks):
 
 
 def jitter(t, freq=15, amp=1.0):
-    """Deterministic micro-vibration for living numbers."""
     return math.sin(t * freq) * amp + math.sin(t * freq * 1.7 + 1) * amp * 0.4
 
 
 def format_inr(amount, decimals=2):
-    """Indian-style rupee formatting with L / Cr suffix for large."""
     if amount >= 1e7:
         return f"₹{amount/1e7:.{decimals}f}Cr"
     if amount >= 1e5:
@@ -306,7 +299,6 @@ def apply_overlay_numpy(frame_np, intensity, color):
 
 
 def apply_sentiment_tint(frame_np, sentiment):
-    """Subtle green/red tint based on spoken sentiment."""
     if abs(sentiment) < 0.05:
         return frame_np
     if sentiment > 0:
@@ -369,7 +361,7 @@ def build_market_story():
         "start_price": float(prices[0]),
         "end_price": float(prices[-1]),
         "pct": (float(prices[-1]) / float(prices[0]) - 1) * 100,
-        "disp_start": 24600.00,   # NIFTY 50 base
+        "disp_start": 24600.00,
         "disp_end": 24600.00 * (prices[-1] / prices[0]),
     }
 
@@ -446,12 +438,12 @@ def draw_line_chart(d, data, x, y, w, h, progress, color,
     if pts:
         lx, ly = pts[-1]
         if live_tip:
-            # Glowing pulse at live tip
             pulse = 0.5 + 0.5 * math.sin(t * 8)
             for g in range(4, 0, -1):
                 gr = g * 4 + int(pulse * 4)
                 gc = tuple(int(c * pulse / (g + 1)) for c in color)
-                d.ellipse([lx - gr, ly - gr, lx + gr, ly + gr], outline=gc, width=2)
+                d.ellipse([lx - gr, ly - gr, lx + gr, ly + gr],
+                          outline=gc, width=2)
         d.ellipse([lx - 8, ly - 8, lx + 8, ly + 8], fill=color)
 
 
@@ -473,7 +465,6 @@ def draw_price_counter(d, t, duration, market, x, y, font, color,
     p = min(1.0, t / max(0.01, duration))
     p_e = 1 - (1 - p) ** 3
     base = market["disp_start"] + (market["disp_end"] - market["disp_start"]) * p_e
-    # LIVE JITTER — makes it feel like a real tick
     live = base + jitter(t, freq=15, amp=1.5)
     txt = f"{prefix}{live:,.2f}"
     d.text((x, y), txt, font=font, fill=color)
@@ -527,27 +518,21 @@ def draw_market_open_indicator(d, x, y, t, font):
 
 
 def draw_rsi_gauge(d, cx, cy, r, t, rsi, font):
-    """Semicircular RSI gauge, 0-100."""
-    # Track (background)
     d.arc([cx - r, cy - r, cx + r, cy + r],
           start=180, end=360, fill=(40, 50, 60), width=14)
-    # Colored zones
     d.arc([cx - r, cy - r, cx + r, cy + r],
-          start=180, end=180 + 54, fill=(200, 60, 60), width=14)   # 0-30
+          start=180, end=180 + 54, fill=(200, 60, 60), width=14)
     d.arc([cx - r, cy - r, cx + r, cy + r],
-          start=180 + 54, end=180 + 126, fill=(200, 200, 60), width=14)  # 30-70
+          start=180 + 54, end=180 + 126, fill=(200, 200, 60), width=14)
     d.arc([cx - r, cy - r, cx + r, cy + r],
-          start=180 + 126, end=360, fill=(60, 200, 60), width=14)  # 70-100
-    # Live RSI wobble
-    rsi_live = rsi + math.sin(t * 3) * 8
-    rsi_live = max(0, min(100, rsi_live))
+          start=180 + 126, end=360, fill=(60, 200, 60), width=14)
+    rsi_live = max(0, min(100, rsi + math.sin(t * 3) * 8))
     angle_deg = 180 + (rsi_live / 100) * 180
     ang = math.radians(angle_deg)
     nx = cx + int((r - 22) * math.cos(ang))
     ny = cy + int((r - 22) * math.sin(ang))
     d.line([(cx, cy), (nx, ny)], fill=(255, 255, 255), width=4)
     d.ellipse([cx - 8, cy - 8, cx + 8, cy + 8], fill=(255, 255, 255))
-    # Value
     d.text((cx - 22, cy - 5), f"{rsi_live:.0f}",
            font=font, fill=(255, 255, 255))
     d.text((cx - 45, cy + 55), "RSI",
@@ -555,13 +540,12 @@ def draw_rsi_gauge(d, cx, cy, r, t, rsi, font):
 
 
 def draw_ohlc_box(d, x, y, market, t, font, color):
-    """Live OHLC values with jitter."""
     j = math.sin(t * 12) * 0.2
     O = to_display(market["start_price"], market)
-    H = to_display(market["top"] + j, market)
+    H_ = to_display(market["top"] + j, market)
     L = to_display(market["bot"] + j, market)
     C = to_display(market["end_price"] + j, market)
-    rows = [("O", O, color), ("H", H, UP_GREEN),
+    rows = [("O", O, color), ("H", H_, UP_GREEN),
             ("L", L, DOWN_RED), ("C", C, GOLD)]
     for i, (label, val, col) in enumerate(rows):
         d.text((x, y + i * 28), f"{label}  {val:,.2f}",
@@ -569,7 +553,6 @@ def draw_ohlc_box(d, x, y, market, t, font, color):
 
 
 def draw_sector_heatmap(d, x, y, w, h, t, font):
-    """12 sectors in a 4x3 grid, colors pulse with pseudo-random performance."""
     cols, rows = 4, 3
     cw, ch = w // cols, h // rows
     for i, sector in enumerate(SECTORS):
@@ -594,7 +577,6 @@ def draw_sector_heatmap(d, x, y, w, h, t, font):
 
 
 def draw_floating_rupees(d, t, count=10, palette=None):
-    """₹ symbols rising like bubbles."""
     palette = palette or [CYAN, GOLD, (100, 230, 180), (255, 130, 60)]
     f = get_all_fonts()["funky_small"]
     rng = random.Random(11)
@@ -612,7 +594,6 @@ def draw_floating_rupees(d, t, count=10, palette=None):
 
 
 def draw_current_candle_pulse(d, market, x, y, w, h, t):
-    """A pulsing 'live' candle at the right edge of the chart."""
     last = market["candles"][-1]
     span = (market["top"] - market["bot"]) or 1
     pulse = 0.5 + 0.5 * math.sin(t * 6)
@@ -625,15 +606,14 @@ def draw_current_candle_pulse(d, market, x, y, w, h, t):
     d.line([(px, yh), (px, yl)], fill=col, width=3)
     yt, yb = min(yo, yc), max(yo, yc)
     d.rectangle([px - 8, yt, px + 8, yb], fill=col)
-    # Pulse rings
     for g in range(3):
         gr = 12 + g * 6 + int(pulse * 8)
-        d.ellipse([px - gr, (yt + yb) // 2 - gr, px + gr, (yt + yb) // 2 + gr],
+        d.ellipse([px - gr, (yt + yb) // 2 - gr,
+                   px + gr, (yt + yb) // 2 + gr],
                   outline=col, width=2)
 
 
 def draw_trend_arrow(d, sentiment, t, x, y, font):
-    """Giant UP/DOWN arrow that flashes on bull/bear words."""
     if abs(sentiment) < 0.1:
         return
     intensity = min(1.0, abs(sentiment))
@@ -643,25 +623,8 @@ def draw_trend_arrow(d, sentiment, t, x, y, font):
     else:
         color = tuple(int(c * intensity) for c in DOWN_RED)
         text = "▼"
-    scale = 1.0 + 0.3 * intensity
     offset = int(60 * (1 - intensity))
     d.text((x, y + offset), text, font=font, fill=color)
-
-
-def draw_news_flash(d, t, duration, x, y, font):
-    """Occasional 'BREAKING' news flash strip."""
-    cycle = t % 8
-    if cycle > 3:
-        return
-    alpha = 1.0
-    if cycle < 0.5:
-        alpha = cycle / 0.5
-    elif cycle > 2.5:
-        alpha = (3 - cycle) / 0.5
-    bg = tuple(int(c * alpha) for c in (220, 40, 40))
-    d.rectangle([x, y, x + 300, y + 40], fill=bg)
-    d.text((x + 15, y + 8), "● BREAKING",
-           font=font, fill=tuple(int(255 * alpha) for _ in range(3)))
 
 
 # ============================================================
@@ -691,36 +654,30 @@ def frame_techno(t, chunks, duration, f, market):
     shake_x, shake_y = chunk_shake(t, chunks, magnitude=6)
     sentiment = get_instant_sentiment(t, chunks)
 
-    # matrix rain
     layer = _techno_matrix_layer()
     img.paste(layer, (0, int(t * 60) % 34 - 400), layer)
 
-    # grid
     off = int((t * 80) % 90)
     for x in range(-90, W + 90, 90):
         d.line([(x + off, 0), (x + off, H)], fill=(14, 30, 48), width=1)
     for y in range(-90, H + 90, 90):
         d.line([(0, y + off), (W, y + off)], fill=(14, 30, 48), width=1)
 
-    draw_particles(d, t, speed=0.5, dim=0.5, palette_override=[CYAN, (86, 204, 242)])
+    draw_particles(d, t, speed=0.5, dim=0.5,
+                   palette_override=[CYAN, (86, 204, 242)])
     draw_floating_rupees(d, t, count=8)
 
-    # sector heatmap strip (bottom)
     draw_sector_heatmap(d, 60, 1550, W - 120, 150, t, f["mono_micro"])
 
-    # price counter with LIVE jitter
     draw_price_counter(d, t, duration, market, 80, 170,
                        f["mkt_price"], CYAN, prefix="₹", show_pct=True)
 
-    # header strip
     d.rectangle([60, 260, W - 60, 262], fill=(0, 60, 55))
     d.text((80, 275), f"NIFTY 50 · DAILY · VOL {market['max_vol']//1000}K",
            font=f["mkt_label"], fill=(120, 160, 180))
 
-    # RSI gauge
     draw_rsi_gauge(d, W - 140, 230, 90, t, 62, f["mono_small"])
 
-    # candlestick chart
     chart_x, chart_y = 80, 360
     chart_w, chart_h = W - 160, 260
     d.rectangle([chart_x, chart_y, chart_x + chart_w, chart_y + chart_h],
@@ -745,11 +702,9 @@ def frame_techno(t, chunks, duration, f, market):
                      chart_prog, color=(0, 180, 140),
                      max_vol=market["max_vol"])
 
-    # OHLC box below chart
     draw_ohlc_box(d, chart_x, chart_y + chart_h + 20, market, t,
                   f["mono_tiny"], CYAN)
 
-    # waveform pulses
     pulse = 1.0 if cur_word else 0.4
     wave_y = chart_y + chart_h + 140
     for i in range(22):
@@ -759,7 +714,6 @@ def frame_techno(t, chunks, duration, f, market):
         bx = 80 + i * ((W - 160) // 22)
         d.rectangle([bx, wave_y + 60 - bh, bx + 18, wave_y + 60], fill=CYAN)
 
-    # HUD corners
     for (cx_, cy_, dx, dy) in [(40, 40, 1, 1), (W - 40, 40, -1, 1),
                                 (40, H - 40, 1, -1), (W - 40, H - 40, -1, -1)]:
         d.line([(cx_, cy_), (cx_ + dx * 80, cy_)], fill=CYAN, width=5)
@@ -767,13 +721,10 @@ def frame_techno(t, chunks, duration, f, market):
 
     d.text((60, 60), "// NSE.LIVE", font=f["mono_small"], fill=CYAN)
     d.text((W - 380, 60), "SIGNAL_LOCKED", font=f["mono_small"], fill=CYAN)
-
     draw_market_open_indicator(d, 60, 105, t, f["mono_small"])
 
-    # content-aware trend arrow
     draw_trend_arrow(d, sentiment, t, W - 250, 700, f["huge_arrow"])
 
-    # caption
     if active:
         line = " ".join(w["text"] for w in active["words"]).upper()
         bbox = d.textbbox((0, 0), line, font=f["mono_big"])
@@ -797,7 +748,6 @@ def frame_techno(t, chunks, duration, f, market):
         else:
             d.text((x, y), line, font=f["mono_big"], fill=CYAN)
 
-    # scanline
     scan_y = int((t * 500) % (H + 200)) - 100
     if 0 <= scan_y < H:
         for dy in range(-25, 26, 5):
@@ -808,11 +758,9 @@ def frame_techno(t, chunks, duration, f, market):
                        fill=(int(20*fade), int(140+100*fade), int(120+80*fade)),
                        width=1)
 
-    # ticker tape with Indian symbols
     draw_ticker_tape(d, t, H - 130, W, f["mkt_ticker"],
                      INDIAN_SYMBOLS, bg=(0, 20, 25))
 
-    # progress bar
     prog = t / duration
     d.rectangle([60, H - 70, W - 60, H - 45], outline=(90, 130, 160), width=2)
     d.rectangle([60, H - 70, 60 + int((W - 120) * prog), H - 45], fill=CYAN)
@@ -847,7 +795,6 @@ def frame_redblack(t, chunks, duration, f, market):
     shake_x, shake_y = chunk_shake(t, chunks, magnitude=14)
     sentiment = get_instant_sentiment(t, chunks)
 
-    # background candlesticks
     bg_l = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     bd = ImageDraw.Draw(bg_l)
     draw_candlesticks(bd, market["candles"], 0, 200, W, H - 400,
@@ -856,14 +803,12 @@ def frame_redblack(t, chunks, duration, f, market):
                       top=market["top"], bot=market["bot"])
     img.paste(bg_l, (0, 0), bg_l)
 
-    # diagonal slashes
     for i in range(6):
         phase = (t * 0.5 + i * 0.17) % 1.0
         x = int(-700 + phase * (W + 1400))
         d.polygon([(x, -300), (x + 240, -300),
                    (x - 120, H + 300), (x - 360, H + 300)], fill=(10, 10, 10))
 
-    # price counter with jitter
     draw_price_counter(d, t, duration, market, 60, 200,
                        f["bold_huge"], white, prefix="₹", show_pct=False)
     pct = market["pct"] * min(1.0, t / max(0.01, duration))
@@ -874,13 +819,10 @@ def frame_redblack(t, chunks, duration, f, market):
     d.text((60, 380), "MARKET SESSION",
            font=f["bold_small"], fill=(120, 120, 120))
 
-    # RSI gauge corner
     draw_rsi_gauge(d, W - 130, 260, 80, t, 55, f["mono_small"])
 
-    # content-aware giant trend arrow
     draw_trend_arrow(d, sentiment, t, W // 2 - 140, 600, f["huge_arrow"])
 
-    # radial speed lines
     intensity = abs(sentiment)
     if intensity > 0.05:
         cx, cy = W // 2, H // 2
@@ -895,16 +837,13 @@ def frame_redblack(t, chunks, duration, f, market):
                        else (int(20 * intensity), int(180 * intensity), 60)
             d.line([(x0, y0), (x1, y1)], fill=line_col, width=3)
 
-    # danger stripes
     for yy in [0, H - 44]:
         for i in range(-60, W + 60, 80):
             d.polygon([(i, yy), (i + 40, yy),
                        (i + 20, yy + 44), (i - 20, yy + 44)], fill=red)
 
-    # sector heatmap top-left strip
     draw_sector_heatmap(d, 60, 460, W - 120, 140, t, f["bold_micro"])
 
-    # stacked caption
     if active:
         y = 750
         for i, w in enumerate(active["words"]):
@@ -933,18 +872,15 @@ def frame_redblack(t, chunks, duration, f, market):
             color = (0, 0, 0) if is_active else white
             d.text((x, yy), text, font=f["bold_huge"], fill=color)
 
-    # volume bars
     draw_volume_bars(d, market["candles"], 0, H - 200, W, 100,
                      min(1.0, t / max(0.01, duration * 0.5)),
                      color=red, max_vol=market["max_vol"],
                      up_color=UP_GREEN, down_color=red)
 
-    # corner labels
     d.text((60, 80), "//BSE.LIVE", font=f["bold_small"], fill=red)
     d.text((W - 340, 80), f"NO.{int(t * 8):04d}",
            font=f["bold_small"], fill=red)
 
-    # progress
     prog = t / duration
     d.rectangle([0, H - 90, W, H - 44], fill=(28, 28, 28))
     d.rectangle([0, H - 90, int(W * prog), H - 44], fill=red)
@@ -994,7 +930,6 @@ def frame_normal(t, chunks, duration, f, market):
     active = find_active_chunk(chunks, t)
     sentiment = get_instant_sentiment(t, chunks)
 
-    # dust motes
     for (px, py, size, ci, vx, vy, phase) in build_particles():
         x = (px + int(t * vx * 0.15)) % W
         y = (py + int(t * vy * 0.15)) % H
@@ -1002,7 +937,6 @@ def frame_normal(t, chunks, duration, f, market):
         col = int(200 - 40 * pulse)
         d.rectangle([x, y, x + size, y + size], fill=(col, col - 5, col - 15))
 
-    # masthead
     d.rectangle([60, 70, W - 60, 74], fill=black)
     prog = t / duration
     d.rectangle([60, 70, 60 + int((W - 120) * prog), 74], fill=red)
@@ -1011,16 +945,14 @@ def frame_normal(t, chunks, duration, f, market):
            font=f["serif_small"], fill=black)
     d.line([(60, 150), (W - 60, 150)], fill=black, width=1)
 
-    # sparkline top-right
     draw_sparkline(d, market["prices"], W - 380, 105, 300, 40,
                    min(1.0, t / max(0.01, duration * 0.5)),
                    color=red, width=2)
 
-    # market panel
     panel_x, panel_y = W - 400, 200
     panel_w, panel_h = 340, 220
-    d.line([(panel_x, panel_y + panel_h), (panel_x + panel_w, panel_y + panel_h)],
-           fill=black, width=1)
+    d.line([(panel_x, panel_y + panel_h),
+            (panel_x + panel_w, panel_y + panel_h)], fill=black, width=1)
     d.line([(panel_x, panel_y), (panel_x, panel_y + panel_h)],
            fill=black, width=1)
     d.text((panel_x, panel_y - 40), "NIFTY 50",
@@ -1041,7 +973,6 @@ def frame_normal(t, chunks, duration, f, market):
                     min(1.0, t / max(0.01, duration * 0.5)),
                     color=red, fill=False, width=2, live_tip=True, t=t)
 
-    # horizontal ticker with Indian symbols
     d.rectangle([60, 165, W - 60, 168], fill=(180, 175, 165))
     tk_x = 60
     for sym, pr, pct_v in INDIAN_SYMBOLS[:5]:
@@ -1056,7 +987,6 @@ def frame_normal(t, chunks, duration, f, market):
                            font=f["serif_small"])
         tk_x += (bbox2[2] - bbox2[0]) + 26
 
-    # caption
     if active:
         y = 780
         for i, w in enumerate(active["words"]):
@@ -1076,7 +1006,6 @@ def frame_normal(t, chunks, duration, f, market):
             tw = bbox[2] - bbox[0]
             x = (W - tw) // 2 + slide
             yy = y + i * 160
-            # sentiment-aware active color
             if is_active:
                 if sentiment > 0.3:
                     color = (20, 120, 60)
@@ -1096,14 +1025,12 @@ def frame_normal(t, chunks, duration, f, market):
                 uw = int(tw * ratio)
                 d.rectangle([x, yy + 120, x + uw, yy + 125], fill=color)
 
-    # footer
     d.line([(60, H - 130), (W - 60, H - 130)], fill=black, width=1)
     d.text((60, H - 100), "NSE · BSE · 09:15–15:30 IST",
            font=f["serif_small"], fill=black)
     d.text((W - 340, H - 100), "CONTINUED →",
            font=f["serif_small"], fill=red)
 
-    # breathing vignette
     vig = _normal_vignette()
     vig_b = vig.point(lambda v: int(v * (0.8 + 0.2 * math.sin(t * 1.2))))
     black_v = Image.new("RGB", (W, H), (0, 0, 0))
@@ -1163,7 +1090,6 @@ def frame_funky(t, chunks, duration, f, market):
     flash = chunk_flash(t, chunks, window=0.3)
     sentiment = get_instant_sentiment(t, chunks)
 
-    # rotating shapes
     for sh in _funky_shapes():
         rot = t * sh["speed"] + sh["phase"]
         cx = sh["cx"] + int(math.sin(t * 0.5 + sh["phase"]) * 20)
@@ -1196,7 +1122,6 @@ def frame_funky(t, chunks, duration, f, market):
             d.polygon(pts, outline=col_dim)
             d.line(pts + [pts[0]], fill=col_dim, width=2)
 
-    # confetti
     for cf in _funky_confetti():
         x = (cf["x0"] + t * cf["vx"]) % (W + 40) - 20
         y = (cf["y0"] + t * cf["vy"]) % (H + 40) - 20
@@ -1210,10 +1135,8 @@ def frame_funky(t, chunks, duration, f, market):
             d.rectangle([x, y + wobble, x + size, y + size + wobble],
                         outline=cf["color"], width=3)
 
-    # floating rupees
     draw_floating_rupees(d, t, count=12, palette=FUNKY_COLORS)
 
-    # price counter with jitter
     p_e = 1 - (1 - min(1.0, t / duration)) ** 3
     live = (market["disp_start"]
             + (market["disp_end"] - market["disp_start"]) * p_e
@@ -1226,7 +1149,6 @@ def frame_funky(t, chunks, duration, f, market):
     d.text((60, 230), f"{arrow} {abs(pct):.2f}% TODAY",
            font=f["funky_small"], fill=pcol)
 
-    # sector donut
     donut_cx, donut_cy, donut_r = W - 260, 280, 110
     d.ellipse([donut_cx - donut_r - 20, donut_cy - donut_r - 20,
                donut_cx + donut_r + 20, donut_cy + donut_r + 20],
@@ -1249,7 +1171,6 @@ def frame_funky(t, chunks, duration, f, market):
     d.text((donut_cx - 40, donut_cy + 25), "BANK",
            font=f["mkt_label"], fill=(60, 60, 60))
 
-    # content-aware flash ring on active word
     if sentiment > 0.3:
         ring_col = tuple(int(c * sentiment * 0.5) for c in UP_GREEN)
         pulse = 0.5 + 0.5 * math.sin(t * 15)
@@ -1257,7 +1178,6 @@ def frame_funky(t, chunks, duration, f, market):
         d.ellipse([W//2 - r, 960 - r//2, W//2 + r, 960 + r//2],
                   outline=ring_col, width=6)
 
-    # caption panel
     d.rounded_rectangle([60, 700, W - 60, 1230], radius=40, fill=(252, 250, 245))
 
     if active:
@@ -1298,7 +1218,6 @@ def frame_funky(t, chunks, duration, f, market):
                 except Exception:
                     d.text((x, yy), text, font=f["funky_big"], fill=color)
 
-    # bottom banner with sparkline + progress
     d.rectangle([0, H - 150, W, H], fill=(255, 255, 255))
     d.text((60, H - 130), "★ NSE VIBES ★",
            font=f["funky_small"], fill=(255, 60, 120))
@@ -1375,7 +1294,7 @@ def render_theme(words, source_video, output_path, theme_name, duration):
 
 
 # ============================================================
-# INSTAGRAM UPLOAD
+# INSTAGRAM UPLOAD — FIXED (no with_challenge_flow arg)
 # ============================================================
 def _load_session():
     raw = st.session_state.get("ig_session_json")
@@ -1403,19 +1322,26 @@ def _save_session(s):
 def upload_ig(video_path, caption, user, pwd):
     if not IG_OK:
         raise RuntimeError("instagrapi not installed")
-    cl = Client(with_challenge_flow=False)
+
+    cl = Client()   # ← fixed: no with_challenge_flow kwarg
+
     cached = _load_session()
     if cached:
         try:
             cl.set_settings(cached)
         except Exception:
             pass
+
     try:
         cl.login(user, pwd)
     except ChallengeRequired as e:
-        raise RuntimeError("Instagram challenge — approve on phone") from e
+        raise RuntimeError(
+            "Instagram challenge required. Open the Instagram app on your "
+            "phone, approve the login, then click Upload again."
+        ) from e
     except LoginRequired as e:
-        raise RuntimeError("Credentials rejected") from e
+        raise RuntimeError("Instagram rejected the credentials.") from e
+
     _save_session(cl.get_settings())
     media = cl.clip_upload(path=Path(video_path), caption=caption)
     return media.code
@@ -1426,9 +1352,9 @@ def upload_ig(video_path, caption, user, pwd):
 # ============================================================
 st.title("🇮🇳 Reel Remaker — NSE/BSE Edition")
 st.caption(
-    "Upload a video. Every frame is **regenerated with live Indian market animations** "
-    "(NIFTY, SENSEX, BANKNIFTY, sector heatmap, RSI, OHLC, floating ₹). "
-    "Audio preserved byte-for-byte."
+    "Upload a video. Every frame is **regenerated with live Indian market "
+    "animations** (NIFTY, SENSEX, BANKNIFTY, sector heatmap, RSI, OHLC, "
+    "floating ₹). Audio preserved byte-for-byte."
 )
 
 for k, v in [("videos", {}), ("words", []), ("source", None)]:
