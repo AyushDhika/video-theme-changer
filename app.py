@@ -37,7 +37,7 @@ THEMES = {
     "TECHNO": {
         "font": "DejaVu Sans Mono",
         "size": 76,
-        "primary": "&H00D4F500",     # cyan  (BGR)
+        "primary": "&H00D4F500",     # cyan (BGR)
         "secondary": "&H00D4F500",
         "outline": "&H00000000",
         "back": "&H80000000",
@@ -115,9 +115,9 @@ def scaled_theme(theme_key: str, video_h: int) -> dict:
     """Scale font / border sizes so captions look consistent on any resolution."""
     t = dict(THEMES[theme_key])
     scale = video_h / 1920
-    t["size"] = max(28, int(theme["size"] * scale))
-    t["border"] = max(2, int(theme["border"] * scale))
-    t["shadow"] = max(1, int(theme["shadow"] * scale))
+    t["size"] = max(28, int(t["size"] * scale))
+    t["border"] = max(2, int(t["border"] * scale))
+    t["shadow"] = max(1, int(t["shadow"] * scale))
     return t
 
 
