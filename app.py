@@ -1308,7 +1308,10 @@ def render_theme(words, source_video, output_path, theme_name, duration):
 
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE,
                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-    total_frames = int(duration * FPS)
+    
+    # ROBUST FIX: Ensure at least 1 frame is rendered to prevent 0-byte/invalid outputs
+    total_frames = max(1, int(duration * FPS))
+    
     try:
         for i in range(total_frames):
             frame = renderer(i / FPS, chunks, duration, fonts, market)
@@ -1331,6 +1334,50 @@ def render_theme(words, source_video, output_path, theme_name, duration):
 # ============================================================
 # INSTAGRAM UPLOAD
 # ============================================================
+def validate_video_for_instagram(video_path: str) -> None:
+    """Validate that the video file exists and has valid metadata for Instagram."""
+    path = Path(video_path).resolve()
+    if not path.exists():
+        raise FileNotFoundError(f"Video file not found: {path}")
+    
+    file_size = path.stat().st_size
+    if file_size == 0:
+        raise ValueError(f"Video file is empty (0 bytes): {path}. The rendering process may have failed.")
+    if file_size < 50000:
+        raise ValueError(f"Video file is suspiciously small ({file_size} bytes). It may be corrupted or have no frames.")
+    
+    try:
+        cmd = [
+            FFMPEG, "-v", "error", "-show_entries", 
+            "format=duration:stream=width,height,codec_type", 
+            "-of", "json", str(path)
+        ]
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        if result.returncode != 0:
+            raise RuntimeError(f"FFmpeg failed to read video metadata: {result.stderr}")
+        
+        data = json.loads(result.stdout)
+        
+        duration = float(data.get("format", {}).get("duration", 0) or 0)
+        if duration <= 0:
+            raise ValueError(f"Invalid video duration ({duration}s). The video may be corrupted or contain no frames.")
+            
+        video_streams = [s for s in data.get("streams", []) if s.get("codec_type") == "video"]
+        if not video_streams:
+            raise ValueError("No video stream found in the file. The rendering process may have failed.")
+            
+        stream = video_streams[0]
+        width = stream.get("width")
+        height = stream.get("height")
+        if not width or not height:
+            raise ValueError(f"Could not determine video dimensions. Stream metadata: {stream}")
+            
+    except json.JSONDecodeError:
+        raise RuntimeError(f"Failed to parse FFmpeg metadata output: {result.stdout}")
+    except Exception as e:
+        raise RuntimeError(f"Video validation failed for {path}: {e}")
+
+
 def _load_session():
     raw = st.session_state.get("ig_session_json")
     if raw:
@@ -1358,6 +1405,11 @@ def upload_ig(video_path, caption, user, pwd):
     if not IG_OK:
         raise RuntimeError("instagrapi not installed")
 
+    # ROBUST FIX 1: Validate video metadata before handing to instagrapi.
+    # This prevents cryptic "int() argument must be a string... not 'NoneType'" 
+    # errors when instagrapi tries to parse a corrupted/empty video's duration.
+    validate_video_for_instagram(video_path)
+
     cl = Client()
 
     cached = _load_session()
@@ -1378,8 +1430,22 @@ def upload_ig(video_path, caption, user, pwd):
         raise RuntimeError("Instagram rejected the credentials.") from e
 
     _save_session(cl.get_settings())
-    media = cl.clip_upload(path=Path(video_path), caption=caption)
-    return media.code
+    
+    # ROBUST FIX 2: Ensure caption is strictly a string to prevent type errors
+    safe_caption = str(caption or "").strip()
+    
+    try:
+        # ROBUST FIX 3: Pass as resolved string path for maximum instagrapi compatibility
+        media = cl.clip_upload(path=str(Path(video_path).resolve()), caption=safe_caption)
+        return media.code
+    except TypeError as e:
+        if "int() argument must be a string" in str(e) or "NoneType" in str(e):
+            raise RuntimeError(
+                f"Instagram upload failed due to invalid video metadata. "
+                f"The video at {video_path} might be corrupted, 0 bytes, or missing a video stream. "
+                f"Try re-rendering the video. Original error: {e}"
+            ) from e
+        raise
 
 
 # ============================================================
@@ -1429,9 +1495,6 @@ if uploaded:
             st.stop()
 
         prog.progress(20, "Transcribing...")
-        # ============================================================
-        # PATCH 4: full traceback surfaced on transcription failure
-        # ============================================================
         try:
             words = transcribe_words(audio)
         except Exception as e:
@@ -1451,9 +1514,6 @@ if uploaded:
             prog.progress(30 + i * 15, f"Rendering {i+1}/4: {theme}...")
             safe = theme.replace("/", "_").replace(" ", "_").lower()
             out = work / f"out_{safe}.mp4"
-            # ============================================================
-            # PATCH 5: full traceback surfaced on per-theme render failure
-            # ============================================================
             try:
                 render_theme(words, video_in, out, theme, dur)
                 videos[theme] = str(out)
