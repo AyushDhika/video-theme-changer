@@ -18,6 +18,22 @@ import numpy as np
 import streamlit as st
 from PIL import Image, ImageDraw, ImageFont
 
+# ============================================================
+# PATCH 1: PyAV compatibility shim — fixes the
+# "open() got an unexpected keyword argument 'metadata_errors'"
+# TypeError from faster-whisper on PyAV 19.
+# Must run BEFORE faster_whisper imports / uses av.
+# ============================================================
+try:
+    import av as _av
+    _orig_av_open = _av.open
+    def _patched_av_open(*args, **kwargs):
+        kwargs.pop("metadata_errors", None)
+        return _orig_av_open(*args, **kwargs)
+    _av.open = _patched_av_open
+except Exception:
+    pass
+
 try:
     from faster_whisper import WhisperModel
     WHISPER_OK = True
@@ -34,7 +50,16 @@ except ImportError:
 st.set_page_config(page_title="Reel Remaker — NSE/BSE Edition",
                    page_icon="🇮🇳", layout="wide")
 
-FFMPEG = "ffmpeg"
+# ============================================================
+# PATCH 2: Resolve FFmpeg from imageio-ffmpeg's bundled binary
+# if system ffmpeg is not on PATH.
+# ============================================================
+try:
+    from imageio_ffmpeg import get_ffmpeg_exe
+    FFMPEG = get_ffmpeg_exe()
+except Exception:
+    FFMPEG = "ffmpeg"
+
 SESSION_FILE = Path("ig_session.json")
 W, H, FPS = 1080, 1920, 30
 
@@ -212,17 +237,27 @@ def load_whisper():
     return WhisperModel("base", device="cpu", compute_type="int8")
 
 
+# ============================================================
+# PATCH 3: hardened transcribe_words — guards against
+# seg.words being None and word.start/end being None.
+# ============================================================
 def transcribe_words(audio_path):
     model = load_whisper()
-    segments, _ = model.transcribe(str(audio_path), language="en",
-                                   vad_filter=True, word_timestamps=True)
+    segments, _ = model.transcribe(
+        str(audio_path), language="en",
+        vad_filter=True, word_timestamps=True,
+    )
     words = []
     for seg in segments:
-        for w in seg.words:
-            txt = w.word.strip()
-            if txt:
-                words.append({"text": txt, "start": float(w.start),
-                              "end": float(w.end)})
+        seg_words = getattr(seg, "words", None) or []
+        for w in seg_words:
+            txt = (w.word or "").strip()
+            if txt and w.start is not None and w.end is not None:
+                words.append({
+                    "text": txt,
+                    "start": float(w.start),
+                    "end":   float(w.end),
+                })
     return words
 
 
@@ -1294,7 +1329,7 @@ def render_theme(words, source_video, output_path, theme_name, duration):
 
 
 # ============================================================
-# INSTAGRAM UPLOAD — FIXED (no with_challenge_flow arg)
+# INSTAGRAM UPLOAD
 # ============================================================
 def _load_session():
     raw = st.session_state.get("ig_session_json")
@@ -1323,7 +1358,7 @@ def upload_ig(video_path, caption, user, pwd):
     if not IG_OK:
         raise RuntimeError("instagrapi not installed")
 
-    cl = Client()   # ← fixed: no with_challenge_flow kwarg
+    cl = Client()
 
     cached = _load_session()
     if cached:
@@ -1388,14 +1423,21 @@ if uploaded:
         try:
             extract_audio(video_in, audio)
         except Exception as e:
-            st.error(f"Audio extraction failed: {e}")
+            import traceback
+            st.error(f"Audio extraction failed: {type(e).__name__}: {e}")
+            st.code(traceback.format_exc()[-2500:])
             st.stop()
 
         prog.progress(20, "Transcribing...")
+        # ============================================================
+        # PATCH 4: full traceback surfaced on transcription failure
+        # ============================================================
         try:
             words = transcribe_words(audio)
         except Exception as e:
-            st.error(f"Transcription failed: {e}")
+            import traceback
+            st.error(f"Transcription failed: {type(e).__name__}: {e}")
+            st.code(traceback.format_exc()[-2500:])
             st.stop()
 
         if not words:
@@ -1409,11 +1451,16 @@ if uploaded:
             prog.progress(30 + i * 15, f"Rendering {i+1}/4: {theme}...")
             safe = theme.replace("/", "_").replace(" ", "_").lower()
             out = work / f"out_{safe}.mp4"
+            # ============================================================
+            # PATCH 5: full traceback surfaced on per-theme render failure
+            # ============================================================
             try:
                 render_theme(words, video_in, out, theme, dur)
                 videos[theme] = str(out)
             except Exception as e:
-                st.error(f"Render failed for {theme}: {e}")
+                import traceback
+                st.error(f"Render failed for {theme}: {type(e).__name__}: {e}")
+                st.code(traceback.format_exc()[-2500:])
 
         st.session_state.videos = videos
         st.session_state.source = str(video_in)
