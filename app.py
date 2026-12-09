@@ -1347,33 +1347,39 @@ def validate_video_for_instagram(video_path: str) -> None:
         raise ValueError(f"Video file is suspiciously small ({file_size} bytes). It may be corrupted or have no frames.")
     
     try:
-        cmd = [
-            FFMPEG, "-v", "error", "-show_entries", 
-            "format=duration:stream=width,height,codec_type", 
-            "-of", "json", str(path)
-        ]
+        # Use standard ffmpeg -i to get metadata, which is universally supported
+        # (Avoids ffprobe-specific flags like -show_entries that may not exist in minimal builds)
+        cmd = [FFMPEG, "-i", str(path)]
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
-        if result.returncode != 0:
-            raise RuntimeError(f"FFmpeg failed to read video metadata: {result.stderr}")
         
-        data = json.loads(result.stdout)
+        # ffmpeg outputs metadata to stderr
+        err = result.stderr
         
-        duration = float(data.get("format", {}).get("duration", 0) or 0)
+        # Check for duration
+        dur_m = re.search(r"Duration:\s*(\d+):(\d+):(\d+\.\d+)", err)
+        if not dur_m:
+            raise ValueError("Could not find video duration in metadata. The file may be corrupted or not a valid video.")
+        
+        hh, mm, ss = dur_m.groups()
+        duration = int(hh) * 3600 + int(mm) * 60 + float(ss)
         if duration <= 0:
-            raise ValueError(f"Invalid video duration ({duration}s). The video may be corrupted or contain no frames.")
+            raise ValueError(f"Invalid video duration ({duration}s). The video may be corrupted.")
             
-        video_streams = [s for s in data.get("streams", []) if s.get("codec_type") == "video"]
-        if not video_streams:
+        # Check for video stream
+        if "Video:" not in err:
             raise ValueError("No video stream found in the file. The rendering process may have failed.")
             
-        stream = video_streams[0]
-        width = stream.get("width")
-        height = stream.get("height")
-        if not width or not height:
-            raise ValueError(f"Could not determine video dimensions. Stream metadata: {stream}")
+        # Check for dimensions
+        dim_m = re.search(r"Video:.*?(\d{2,5})x(\d{2,5})", err)
+        if not dim_m:
+            raise ValueError("Could not determine video dimensions from metadata.")
             
-    except json.JSONDecodeError:
-        raise RuntimeError(f"Failed to parse FFmpeg metadata output: {result.stdout}")
+        width, height = int(dim_m.group(1)), int(dim_m.group(2))
+        if width <= 0 or height <= 0:
+            raise ValueError(f"Invalid video dimensions: {width}x{height}")
+            
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("FFmpeg timed out while reading video metadata.")
     except Exception as e:
         raise RuntimeError(f"Video validation failed for {path}: {e}")
 
