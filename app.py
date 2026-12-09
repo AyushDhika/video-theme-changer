@@ -1334,54 +1334,78 @@ def render_theme(words, source_video, output_path, theme_name, duration):
 # ============================================================
 # INSTAGRAM UPLOAD
 # ============================================================
-def validate_video_for_instagram(video_path: str) -> None:
-    """Validate that the video file exists and has valid metadata for Instagram."""
-    path = Path(video_path).resolve()
-    if not path.exists():
-        raise FileNotFoundError(f"Video file not found: {path}")
+def _ffmpeg_analyze_video(path: Path):
+    """Extract video metadata using ffmpeg -i (universally compatible)."""
+    cmd = [FFMPEG, "-i", str(path)]
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    err = result.stderr
     
-    file_size = path.stat().st_size
-    if file_size == 0:
-        raise ValueError(f"Video file is empty (0 bytes): {path}. The rendering process may have failed.")
-    if file_size < 50000:
-        raise ValueError(f"Video file is suspiciously small ({file_size} bytes). It may be corrupted or have no frames.")
+    dur_m = re.search(r"Duration:\s*(\d+):(\d+):(\d+\.\d+)", err)
+    dim_m = re.search(r"Video:.*?(\d{2,5})x(\d{2,5})", err)
     
-    try:
-        # Use standard ffmpeg -i to get metadata, which is universally supported
-        # (Avoids ffprobe-specific flags like -show_entries that may not exist in minimal builds)
-        cmd = [FFMPEG, "-i", str(path)]
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    if not dur_m or not dim_m:
+        raise ValueError(f"Could not parse video metadata from {path}")
+    
+    hh, mm, ss = dur_m.groups()
+    duration = int(hh) * 3600 + int(mm) * 60 + float(ss)
+    width, height = int(dim_m.group(1)), int(dim_m.group(2))
+    
+    return width, height, duration
+
+
+def _patched_analyze_video_for_upload(path, thumbnail=None, label="video", crop_thumbnail=None):
+    """
+    Monkey-patch instagrapi's video analysis to use our ffmpeg-based metadata
+    extraction instead of instagrapi's built-in parser which can fail on certain MP4s.
+    """
+    from pathlib import Path as PathLib
+    
+    path = PathLib(path)
+    if thumbnail is not None:
+        thumbnail = PathLib(thumbnail)
+    
+    print(f'Analyzing {label} file "{path}"')
+    
+    # Use our reliable ffmpeg-based metadata extraction
+    width, height, duration = _ffmpeg_analyze_video(path)
+    
+    # Generate thumbnail if not provided
+    if thumbnail is None:
+        thumbnail = PathLib(f"{path}.jpg")
+        print(f'Generating thumbnail "{thumbnail}"...')
         
-        # ffmpeg outputs metadata to stderr
-        err = result.stderr
+        # Extract a frame at duration/2 using ffmpeg
+        frame_time = duration / 2
+        thumb_cmd = [
+            FFMPEG, "-y", "-ss", str(frame_time), "-i", str(path),
+            "-vframes", "1", "-q:v", "2", str(thumbnail)
+        ]
+        subprocess.run(thumb_cmd, capture_output=True, timeout=30, check=True)
         
-        # Check for duration
-        dur_m = re.search(r"Duration:\s*(\d+):(\d+):(\d+\.\d+)", err)
-        if not dur_m:
-            raise ValueError("Could not find video duration in metadata. The file may be corrupted or not a valid video.")
-        
-        hh, mm, ss = dur_m.groups()
-        duration = int(hh) * 3600 + int(mm) * 60 + float(ss)
-        if duration <= 0:
-            raise ValueError(f"Invalid video duration ({duration}s). The video may be corrupted.")
-            
-        # Check for video stream
-        if "Video:" not in err:
-            raise ValueError("No video stream found in the file. The rendering process may have failed.")
-            
-        # Check for dimensions
-        dim_m = re.search(r"Video:.*?(\d{2,5})x(\d{2,5})", err)
-        if not dim_m:
-            raise ValueError("Could not determine video dimensions from metadata.")
-            
-        width, height = int(dim_m.group(1)), int(dim_m.group(2))
-        if width <= 0 or height <= 0:
-            raise ValueError(f"Invalid video dimensions: {width}x{height}")
-            
-    except subprocess.TimeoutExpired:
-        raise RuntimeError("FFmpeg timed out while reading video metadata.")
-    except Exception as e:
-        raise RuntimeError(f"Video validation failed for {path}: {e}")
+        # Crop thumbnail if needed (Instagram Reels are 9:16)
+        if crop_thumbnail and thumbnail.exists():
+            try:
+                from PIL import Image
+                with Image.open(str(thumbnail)) as im:
+                    img_w, img_h = im.size
+                    target_ratio = 9 / 16
+                    current_ratio = img_w / img_h
+                    
+                    if abs(current_ratio - target_ratio) > 0.01:
+                        if current_ratio > target_ratio:
+                            new_w = int(img_h * target_ratio)
+                            left = (img_w - new_w) // 2
+                            im = im.crop((left, 0, left + new_w, img_h))
+                        else:
+                            new_h = int(img_w / target_ratio)
+                            top = (img_h - new_h) // 2
+                            im = im.crop((0, top, img_w, top + new_h))
+                        
+                        im.save(str(thumbnail))
+            except Exception as e:
+                print(f"Warning: Could not crop thumbnail: {e}")
+    
+    return thumbnail, width, height, duration
 
 
 def _load_session():
@@ -1411,10 +1435,22 @@ def upload_ig(video_path, caption, user, pwd):
     if not IG_OK:
         raise RuntimeError("instagrapi not installed")
 
-    # ROBUST FIX 1: Validate video metadata before handing to instagrapi.
-    # This prevents cryptic "int() argument must be a string... not 'NoneType'" 
-    # errors when instagrapi tries to parse a corrupted/empty video's duration.
-    validate_video_for_instagram(video_path)
+    # ROBUST FIX: Monkey-patch instagrapi's video analysis to use our ffmpeg-based
+    # metadata extraction. This prevents the "int() argument must be a string... not 'NoneType'"
+    # error that occurs when instagrapi's internal parser fails to read video duration/dimensions.
+    try:
+        import instagrapi.utils.video as ig_video
+        ig_video.analyze_video_for_upload = _patched_analyze_video_for_upload
+        
+        # Also patch the clip.py import if it exists
+        try:
+            import instagrapi.mixins.clip as ig_clip
+            ig_clip.analyze_video_for_upload = _patched_analyze_video_for_upload
+            ig_clip.analyze_video = _patched_analyze_video_for_upload
+        except Exception:
+            pass
+    except Exception as e:
+        print(f"Warning: Could not patch instagrapi video analysis: {e}")
 
     cl = Client()
 
@@ -1437,18 +1473,17 @@ def upload_ig(video_path, caption, user, pwd):
 
     _save_session(cl.get_settings())
     
-    # ROBUST FIX 2: Ensure caption is strictly a string to prevent type errors
+    # Ensure caption is strictly a string
     safe_caption = str(caption or "").strip()
     
     try:
-        # ROBUST FIX 3: Pass as resolved string path for maximum instagrapi compatibility
         media = cl.clip_upload(path=str(Path(video_path).resolve()), caption=safe_caption)
         return media.code
     except TypeError as e:
         if "int() argument must be a string" in str(e) or "NoneType" in str(e):
             raise RuntimeError(
                 f"Instagram upload failed due to invalid video metadata. "
-                f"The video at {video_path} might be corrupted, 0 bytes, or missing a video stream. "
+                f"The video at {video_path} might be corrupted. "
                 f"Try re-rendering the video. Original error: {e}"
             ) from e
         raise
