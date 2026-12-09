@@ -2,5 +2,5 @@ streamlit>=1.52.0,<2.0.0
 anyio>=4.16.0
 requests>=2.31.0
 faster-whisper>=1.0.0
-av>=11,<19          # ← the critical fix
+av>=11,<19
 instagrapi>=2.0.0,<3.0
