@@ -88,7 +88,6 @@ def get_all_fonts():
         "serif_small":  load("DejaVuSerif.ttf", 26),
         "funky_big":    load("DejaVuSans-Bold.ttf", 108),
         "funky_small":  load("DejaVuSans-Bold.ttf", 34),
-        # market-specific
         "mkt_price":    load("DejaVuSansMono-Bold.ttf", 58),
         "mkt_label":    load("DejaVuSansMono-Bold.ttf", 24),
         "mkt_ticker":   load("DejaVuSansMono-Bold.ttf", 26),
@@ -274,7 +273,7 @@ def build_rainbow(w, h):
 
 
 # ============================================================
-# STOCK MARKET STORY (deterministic simulation, shared by all 4 themes)
+# STOCK MARKET STORY
 # ============================================================
 @lru_cache(maxsize=1)
 def build_market_story():
@@ -293,7 +292,6 @@ def build_market_story():
                         "l": float(low), "c": close, "v": vol})
     top = max(c["h"] for c in candles)
     bot = min(c["l"] for c in candles)
-    # Moving average (5-period)
     ma = []
     for i in range(n):
         window = prices[max(0, i - 4):i + 1]
@@ -308,7 +306,6 @@ def build_market_story():
         "start_price": float(prices[0]),
         "end_price": float(prices[-1]),
         "pct": (float(prices[-1]) / float(prices[0]) - 1) * 100,
-        # Map to a displayed price so it looks like a real index
         "disp_start": 5300.00,
         "disp_end":   5300.00 * (prices[-1] / prices[0]),
     }
@@ -344,9 +341,12 @@ def draw_candlesticks(d, candles, x, y, w, h, progress,
 
 
 def draw_volume_bars(d, candles, x, y, w, h, progress, color,
-                     max_vol, up_color=None, down_color=None):
+                     max_vol=None, up_color=None, down_color=None):
+    """Volume histogram. If max_vol is None, derives it from candles."""
     if not candles:
         return
+    if max_vol is None:
+        max_vol = max(c["v"] for c in candles) or 1
     n = len(candles)
     slot = w / n
     bw = max(1, int(slot * 0.7))
@@ -403,10 +403,8 @@ def draw_price_counter(d, t, duration, market, x, y, font, color,
 
 
 def draw_ticker_tape(d, t, y, w, font, symbols, bg=None):
-    """Scrolling ticker tape."""
     if bg:
         d.rectangle([0, y, w, y + 42], fill=bg)
-    # build full text and widths
     x_offsets = []
     full_w = 0
     for sym, price, pct in symbols:
@@ -427,12 +425,10 @@ def draw_ticker_tape(d, t, y, w, font, symbols, bg=None):
         d.text((x + sw, y + 8), pseg, font=font, fill=pcol)
         x += sw + pw
         if x > w + 200:
-            # wrap once
             x -= (full_w + w)
 
 
 def draw_order_book(d, x, y, w, h, t, font, up_color, down_color):
-    """5 asks above, 5 bids below, with depth bars."""
     rng = random.Random(int(t * 4))
     levels = 5
     row_h = h // (levels * 2 + 1)
@@ -440,14 +436,12 @@ def draw_order_book(d, x, y, w, h, t, font, up_color, down_color):
     d.line([(x, mid_y), (x + w, mid_y)], fill=(200, 200, 200), width=1)
     base = 5432.00
     for i in range(levels):
-        # asks (above)
         ay = mid_y - (i + 1) * row_h
         depth = rng.uniform(0.2, 1.0)
         bar_w = int(w * depth * 0.85)
         d.rectangle([x, ay, x + bar_w, ay + row_h - 2], fill=down_color)
         d.text((x + 6, ay + 2), f"{base + (i + 1) * 0.5:,.2f}",
                font=font, fill=(255, 255, 255))
-        # bids (below)
         by = mid_y + i * row_h
         depth = rng.uniform(0.2, 1.0)
         bar_w = int(w * depth * 0.85)
@@ -500,11 +494,11 @@ def frame_techno(t, chunks, duration, f, market):
     flash = chunk_flash(t, chunks)
     shake_x, shake_y = chunk_shake(t, chunks, magnitude=6)
 
-    # 1. Matrix rain
+    # matrix rain
     layer = _techno_matrix_layer()
     img.paste(layer, (0, int(t * 60) % 34 - 400), layer)
 
-    # 2. Grid
+    # grid
     off = int((t * 80) % 90)
     for x in range(-90, W + 90, 90):
         d.line([(x + off, 0), (x + off, H)], fill=(14, 30, 48), width=1)
@@ -514,23 +508,21 @@ def frame_techno(t, chunks, duration, f, market):
     draw_particles(d, t, speed=0.5, dim=0.5,
                    palette_override=[cyan, (86, 204, 242), (0, 180, 140)])
 
-    # 3. TOP PRICE COUNTER — live SPX value
+    # price counter
     draw_price_counter(d, t, duration, market,
                        80, 170, f["mkt_price"], cyan,
                        prefix="$", show_pct=True)
 
-    # 4. Ticker under price
+    # header strip
     d.rectangle([60, 260, W - 60, 262], fill=(0, 60, 55))
     d.text((80, 275), f"SPX · DAILY · VOL {market['max_vol']//1000}K",
            font=f["mkt_label"], fill=dim)
 
-    # 5. CANDLESTICK CHART (upper-middle, prominent)
+    # candlestick chart
     chart_x, chart_y = 80, 320
     chart_w, chart_h = W - 160, 280
-    # chart frame
     d.rectangle([chart_x, chart_y, chart_x + chart_w, chart_y + chart_h],
                 outline=(0, 80, 70), width=1)
-    # grid inside chart
     for i in range(1, 4):
         gy = chart_y + int(i * chart_h / 4)
         d.line([(chart_x, gy), (chart_x + chart_w, gy)], fill=(18, 45, 55), width=1)
@@ -539,16 +531,15 @@ def frame_techno(t, chunks, duration, f, market):
                       chart_w, chart_h - 60, chart_prog,
                       up_color=(0, 220, 140), down_color=(220, 60, 80),
                       top=market["top"], bot=market["bot"])
-    # Moving average line overlay
     draw_line_chart(d, market["ma"], chart_x, chart_y,
                     chart_w, chart_h - 60, chart_prog,
                     color=(255, 200, 87), fill=False, width=2)
-    # Volume bars at bottom of chart
     draw_volume_bars(d, market["candles"], chart_x,
                      chart_y + chart_h - 55, chart_w, 50,
-                     chart_prog, color=(0, 180, 140))
+                     chart_prog, color=(0, 180, 140),
+                     max_vol=market["max_vol"])
 
-    # 6. Waveform bars (pulse on speech)
+    # waveform
     pulse = 1.0 if cur_word else 0.4
     wave_y = chart_y + chart_h + 20
     for i in range(22):
@@ -558,7 +549,7 @@ def frame_techno(t, chunks, duration, f, market):
         bx = 80 + i * ((W - 160) // 22)
         d.rectangle([bx, wave_y + 80 - bar_h, bx + 18, wave_y + 80], fill=cyan)
 
-    # 7. HUD corners
+    # HUD corners
     for (cx_, cy_, dx, dy) in [(40, 40, 1, 1), (W - 40, 40, -1, 1),
                                 (40, H - 40, 1, -1), (W - 40, H - 40, -1, -1)]:
         d.line([(cx_, cy_), (cx_ + dx * 80, cy_)], fill=cyan, width=5)
@@ -567,7 +558,7 @@ def frame_techno(t, chunks, duration, f, market):
     d.text((60, 60), "// MARKET.HUD", font=f["mono_small"], fill=cyan)
     d.text((W - 380, 60), "SIGNAL_LOCKED", font=f["mono_small"], fill=cyan)
 
-    # 8. Caption
+    # caption
     if active:
         line = " ".join(w["text"] for w in active["words"]).upper()
         bbox = d.textbbox((0, 0), line, font=f["mono_big"])
@@ -592,7 +583,7 @@ def frame_techno(t, chunks, duration, f, market):
         else:
             d.text((x, y), line, font=f["mono_big"], fill=cyan)
 
-    # 9. Scanline
+    # scanline
     scan_y = int((t * 500) % (H + 200)) - 100
     if 0 <= scan_y < H:
         for dy in range(-25, 26, 5):
@@ -603,11 +594,11 @@ def frame_techno(t, chunks, duration, f, market):
                        int(120 + 80 * fade))
                 d.line([(0, yy), (W, yy)], fill=col, width=1)
 
-    # 10. Ticker tape at very bottom
+    # ticker tape
     draw_ticker_tape(d, t, H - 130, W, f["mkt_ticker"], MARKET_SYMBOLS,
                      bg=(0, 20, 25))
 
-    # 11. Progress bar
+    # progress bar
     prog = t / duration
     d.rectangle([60, H - 70, W - 60, H - 45], outline=dim, width=2)
     d.rectangle([60, H - 70, 60 + int((W - 120) * prog), H - 45], fill=cyan)
@@ -642,7 +633,7 @@ def frame_redblack(t, chunks, duration, f, market):
     flash = chunk_flash(t, chunks, window=0.18)
     shake_x, shake_y = chunk_shake(t, chunks, magnitude=14)
 
-    # 1. Background candlesticks (giant, low opacity)
+    # background candlesticks
     bg_candles_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     bg_d = ImageDraw.Draw(bg_candles_layer)
     draw_candlesticks(bg_d, market["candles"], 0, 200, W, H - 400,
@@ -651,14 +642,14 @@ def frame_redblack(t, chunks, duration, f, market):
                       top=market["top"], bot=market["bot"])
     img.paste(bg_candles_layer, (0, 0), bg_candles_layer)
 
-    # 2. Sweeping diagonal slashes
+    # diagonal slashes
     for i in range(6):
         phase = (t * 0.5 + i * 0.17) % 1.0
         x = int(-700 + phase * (W + 1400))
         d.polygon([(x, -300), (x + 240, -300),
                    (x - 120, H + 300), (x - 360, H + 300)], fill=(10, 10, 10))
 
-    # 3. Price counter (top)
+    # price counter
     draw_price_counter(d, t, duration, market, 60, 200,
                        f["bold_huge"], white, prefix="", show_pct=False)
     pct = market["pct"] * min(1.0, t / max(0.01, duration))
@@ -667,7 +658,7 @@ def frame_redblack(t, chunks, duration, f, market):
     d.text((60, 340), f"{arrow} {abs(pct):.2f}%", font=f["bold_small"], fill=pcol)
     d.text((60, 380), "MARKET SESSION", font=f["bold_small"], fill=(120, 120, 120))
 
-    # 4. Radial speed lines on active word
+    # radial speed lines
     if cur_word:
         intensity = max(0.0, 1.0 - word_age(t, cur_word) / 0.4)
     else:
@@ -684,13 +675,13 @@ def frame_redblack(t, chunks, duration, f, market):
             d.line([(x0, y0), (x1, y1)], fill=(int(180 * intensity), 20, 30),
                    width=3)
 
-    # 5. Danger stripes
+    # danger stripes
     for yy in [0, H - 44]:
         for i in range(-60, W + 60, 80):
             d.polygon([(i, yy), (i + 40, yy),
                        (i + 20, yy + 44), (i - 20, yy + 44)], fill=red)
 
-    # 6. Stacked caption
+    # caption
     if active:
         y = 720
         for i, w in enumerate(active["words"]):
@@ -719,19 +710,19 @@ def frame_redblack(t, chunks, duration, f, market):
             color = (0, 0, 0) if is_active else white
             d.text((x, yy), text, font=f["bold_huge"], fill=color)
 
-    # 7. Volume bars at bottom (red/green)
+    # volume bars
     draw_volume_bars(d, market["candles"], 0, H - 200, W, 100,
                      min(1.0, t / max(0.01, duration * 0.5)),
                      color=red,
                      max_vol=market["max_vol"],
                      up_color=(0, 180, 100), down_color=red)
 
-    # 8. Corner labels
+    # corner labels
     d.text((60, 80), "//HARD_TRUTH", font=f["bold_small"], fill=red)
     d.text((W - 340, 80), f"NO.{int(t * 8):04d}",
            font=f["bold_small"], fill=red)
 
-    # 9. Progress strip
+    # progress strip
     prog = t / duration
     d.rectangle([0, H - 90, W, H - 44], fill=grey)
     d.rectangle([0, H - 90, int(W * prog), H - 44], fill=red)
@@ -787,7 +778,7 @@ def frame_normal(t, chunks, duration, f, market):
         col = int(200 - 40 * pulse)
         d.rectangle([x, y, x + size, y + size], fill=(col, col - 5, col - 15))
 
-    # Masthead
+    # masthead
     d.rectangle([60, 70, W - 60, 74], fill=black)
     prog = t / duration
     d.rectangle([60, 70, 60 + int((W - 120) * prog), 74], fill=red)
@@ -796,21 +787,18 @@ def frame_normal(t, chunks, duration, f, market):
            font=f["serif_small"], fill=black)
     d.line([(60, 150), (W - 60, 150)], fill=black, width=1)
 
-    # SPARKLINE next to masthead (top-right)
+    # sparkline
     draw_sparkline(d, market["prices"], W - 380, 105, 300, 40,
                    min(1.0, t / max(0.01, duration * 0.5)),
                    color=red, width=2)
 
-    # MARKET PANEL — elegant line chart in top-right corner
+    # market panel
     panel_x, panel_y = W - 400, 200
     panel_w, panel_h = 340, 220
-    # subtle panel border
     d.line([(panel_x, panel_y + panel_h), (panel_x + panel_w, panel_y + panel_h)],
            fill=black, width=1)
     d.line([(panel_x, panel_y), (panel_x, panel_y + panel_h)], fill=black, width=1)
-    # header
     d.text((panel_x, panel_y - 40), "S&P 500", font=f["mkt_serif"], fill=black)
-    # draw the price counter
     p_eased = 1 - (1 - min(1.0, t / duration)) ** 3
     price = market["disp_start"] + (market["disp_end"] - market["disp_start"]) * p_eased
     d.text((panel_x, panel_y - 8), f"${price:,.2f}",
@@ -820,13 +808,12 @@ def frame_normal(t, chunks, duration, f, market):
     arrow = "▲" if pct >= 0 else "▼"
     d.text((panel_x + 180, panel_y - 8), f"{arrow} {abs(pct):.2f}%",
            font=f["mkt_pct"], fill=pcol)
-    # line chart
     draw_line_chart(d, market["prices"], panel_x, panel_y,
                     panel_w, panel_h,
                     min(1.0, t / max(0.01, duration * 0.5)),
                     color=red, fill=False, width=2)
 
-    # Ticker bar below masthead
+    # horizontal ticker
     d.rectangle([60, 165, W - 60, 168], fill=(180, 175, 165))
     tk_x = 60
     for sym, pr, pct_v in MARKET_SYMBOLS[:5]:
@@ -841,7 +828,7 @@ def frame_normal(t, chunks, duration, f, market):
                            font=f["serif_small"])
         tk_x += (bbox2[2] - bbox2[0]) + 26
 
-    # Caption
+    # caption
     if active:
         y = 780
         for i, w in enumerate(active["words"]):
@@ -872,7 +859,7 @@ def frame_normal(t, chunks, duration, f, market):
                 uw = int(tw * ratio)
                 d.rectangle([x, yy + 120, x + uw, yy + 125], fill=red)
 
-    # Footer
+    # footer
     d.line([(60, H - 130), (W - 60, H - 130)], fill=black, width=1)
     d.text((60, H - 100), "PAGE 01", font=f["serif_small"], fill=black)
     d.text((W - 340, H - 100), "CONTINUED →", font=f["serif_small"], fill=red)
@@ -996,7 +983,7 @@ def frame_funky(t, chunks, duration, f, market):
             d.rectangle([bx - sz // 2, by - sz // 2,
                          bx + sz // 2, by + sz // 2], fill=col)
 
-    # FUNKY CANDLESTICKS in background — full width, low opacity, rainbow
+    # funky candlesticks
     candle_layer = Image.new("RGBA", (W, 500), (0, 0, 0, 0))
     cl = ImageDraw.Draw(candle_layer)
     draw_candlesticks(cl, market["candles"], 0, 0, W, 460,
@@ -1006,7 +993,7 @@ def frame_funky(t, chunks, duration, f, market):
                       top=market["top"], bot=market["bot"])
     img.paste(candle_layer, (0, 200), candle_layer)
 
-    # PRICE COUNTER top-left
+    # price counter
     p_eased = 1 - (1 - min(1.0, t / duration)) ** 3
     price = market["disp_start"] + (market["disp_end"] - market["disp_start"]) * p_eased
     d.text((60, 90), f"${price:,.0f}", font=f["funky_big"], fill=(255, 255, 255))
@@ -1016,7 +1003,7 @@ def frame_funky(t, chunks, duration, f, market):
     d.text((60, 230), f"{arrow} {abs(pct):.2f}% TODAY",
            font=f["funky_small"], fill=pcol)
 
-    # DONUT chart in top-right — 3-segment portfolio allocation
+    # donut
     donut_cx, donut_cy, donut_r = W - 260, 280, 120
     d.ellipse([donut_cx - donut_r - 20, donut_cy - donut_r - 20,
                donut_cx + donut_r + 20, donut_cy + donut_r + 20],
@@ -1038,7 +1025,7 @@ def frame_funky(t, chunks, duration, f, market):
     d.text((donut_cx - 40, donut_cy + 25), "STOCKS",
            font=f["mkt_label"], fill=(60, 60, 60))
 
-    # White panel for caption
+    # caption panel
     d.rounded_rectangle([60, 700, W - 60, 1230], radius=40, fill=(252, 250, 245))
 
     if active:
@@ -1079,15 +1066,13 @@ def frame_funky(t, chunks, duration, f, market):
                 except Exception:
                     d.text((x, yy), text, font=f["funky_big"], fill=color)
 
-    # Bottom banner with miniture sparkline chart
+    # bottom banner
     d.rectangle([0, H - 150, W, H], fill=(255, 255, 255))
     d.text((60, H - 130), "★ VIBES ★", font=f["funky_small"],
            fill=(255, 60, 120))
-    # funky line chart in banner
     draw_line_chart(d, market["prices"], W - 500, H - 140, 420, 60,
                     min(1.0, t / max(0.01, duration * 0.4)),
                     color=(255, 60, 120), fill=False, width=3)
-    # progress bar
     d.rectangle([W - 360, H - 55, W - 60, H - 25], outline=(0, 0, 0), width=2)
     d.rectangle([W - 360, H - 55,
                  W - 360 + int(300 * (t / duration)), H - 25],
